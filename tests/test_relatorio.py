@@ -5,7 +5,7 @@ import pytest
 from openpyxl import load_workbook
 
 from gerar_dados_exemplo import gerar
-from gerar_relatorio import calcular, exportar, ler_planilha, limpar, para_numero
+from gerar_relatorio import calcular, exportar, ler_planilha, limpar, para_numero, principal
 
 
 @pytest.mark.parametrize(
@@ -80,6 +80,11 @@ def test_vendas_identicas_com_pedidos_diferentes_nao_sao_duplicadas():
     assert len(limpo) == 2
 
 
+def test_principal_retorna_erro_para_arquivo_inexistente(capsys):
+    assert principal(["--entrada", "nao_existe.xlsx"]) == 1
+    assert "Arquivo não encontrado" in capsys.readouterr().err
+
+
 def test_ler_planilha_aceita_csv_com_ponto_e_virgula(tmp_path):
     arquivo = tmp_path / "vendas.csv"
     _planilha_bagunçada().to_csv(arquivo, sep=";", index=False)
@@ -109,6 +114,21 @@ def test_exportar_gera_as_abas_e_os_numeros_do_resumo(tmp_path):
     assert resumo["A2"].value == "Período: 01/06/2026 a 03/06/2026"
     assert [resumo.cell(row=5, column=c).value for c in (1, 2, 3, 4)] == [180.0, 3, 6, 60.0]
     assert wb["Dados limpos"].max_row == 4  # cabeçalho + 3 vendas válidas
+
+
+def test_principal_gera_o_relatorio_de_ponta_a_ponta(tmp_path, capsys):
+    entrada = tmp_path / "vendas.xlsx"
+    saida = tmp_path / "saida" / "relatorio.xlsx"
+    _planilha_bagunçada().to_excel(entrada, index=False)
+
+    codigo = principal(["--entrada", str(entrada), "--saida", str(saida)])
+
+    texto = capsys.readouterr().out
+    assert codigo == 0
+    assert saida.exists()
+    assert "Duplicadas removidas: 1" in texto
+    assert "Incompletas removidas: 1" in texto
+    assert "Faturamento: R$ 180.00" in texto
 
 
 def test_dados_de_exemplo_sao_reproduziveis_e_realmente_bagunçados():

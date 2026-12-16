@@ -1,8 +1,19 @@
-"""Transforma uma planilha de vendas bagunçada em um relatório pronto em Excel."""
+"""Transforma uma planilha de vendas bagunçada em um relatório pronto em Excel.
+
+O script lê um arquivo .xlsx ou .csv, limpa os dados (nomes, preços, datas,
+duplicadas e linhas incompletas), calcula os indicadores principais e grava um
+relatório com resumo, tabelas por produto/vendedor/mês e gráficos.
+
+Uso:
+    python gerar_relatorio.py --entrada dados/vendas_exemplo.xlsx
+    python gerar_relatorio.py --entrada minhas_vendas.csv --saida relatorio.xlsx
+"""
 
 from __future__ import annotations
 
+import argparse
 import re
+import sys
 import unicodedata
 from pathlib import Path
 from typing import cast
@@ -273,3 +284,33 @@ def exportar(df: pd.DataFrame, indicadores: dict, qualidade: dict, destino: Path
 
     destino.parent.mkdir(parents=True, exist_ok=True)
     wb.save(destino)
+
+
+# --------------------------------------------------------------------------
+# Linha de comando
+# --------------------------------------------------------------------------
+def principal(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Gera um relatório de vendas em Excel a partir de uma planilha.")
+    parser.add_argument("--entrada", required=True, type=Path, help="planilha de vendas (.xlsx ou .csv)")
+    parser.add_argument("--saida", type=Path, default=Path("saida/relatorio_vendas.xlsx"), help="arquivo do relatório")
+    args = parser.parse_args(argv)
+
+    try:
+        bruto = ler_planilha(args.entrada)
+        limpo, qualidade = limpar(bruto)
+        indicadores = calcular(limpo)
+        exportar(limpo, indicadores, qualidade, args.saida)
+    except (FileNotFoundError, ValueError) as erro:
+        print(f"Erro: {erro}", file=sys.stderr)
+        return 1
+
+    print(f"Linhas lidas: {qualidade['linhas_lidas']}")
+    print(f"Duplicadas removidas: {qualidade['duplicadas_removidas']}")
+    print(f"Incompletas removidas: {qualidade['incompletas_removidas']}")
+    print(f"Faturamento: R$ {indicadores['faturamento']:,.2f}")
+    print(f"Relatório gravado em {args.saida}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(principal())
