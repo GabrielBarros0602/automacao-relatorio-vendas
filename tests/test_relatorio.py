@@ -3,6 +3,7 @@ import math
 import pandas as pd
 import pytest
 
+from gerar_dados_exemplo import gerar
 from gerar_relatorio import ler_planilha, limpar, para_numero
 
 
@@ -81,3 +82,12 @@ def test_ler_planilha_recusa_formato_desconhecido(tmp_path):
     arquivo.write_text("x", encoding="utf-8")
     with pytest.raises(ValueError, match="Formato não suportado"):
         ler_planilha(arquivo)
+
+
+def test_dados_de_exemplo_sao_reproduziveis_e_realmente_bagunçados():
+    primeira, segunda = gerar(), gerar()
+
+    pd.testing.assert_frame_equal(primeira, segunda)
+    _, qualidade = limpar(primeira)
+    assert qualidade["duplicadas_removidas"] == 15
+    assert qualidade["incompletas_removidas"] == 18
