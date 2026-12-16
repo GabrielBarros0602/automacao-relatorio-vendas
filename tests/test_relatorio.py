@@ -1,0 +1,83 @@
+import math
+
+import pandas as pd
+import pytest
+
+from gerar_relatorio import ler_planilha, limpar, para_numero
+
+
+@pytest.mark.parametrize(
+    "entrada, esperado",
+    [
+        ("R$ 1.299,90", 1299.90),
+        ("59,90", 59.90),
+        ("59.90", 59.90),
+        (120, 120.0),
+        (" R$ 10,00 ", 10.0),
+    ],
+)
+def test_para_numero_converte_formatos(entrada, esperado):
+    assert para_numero(entrada) == pytest.approx(esperado)
+
+
+@pytest.mark.parametrize("entrada", [None, float("nan"), "", "abc"])
+def test_para_numero_devolve_nan_para_invalidos(entrada):
+    assert math.isnan(para_numero(entrada))
+
+
+def _planilha_bagunçada() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "Pedido": [1, 2, 1, 3, 4],
+            "Data": ["01/06/2026", pd.Timestamp("2026-06-02"), "01/06/2026", "03/06/2026", "04/06/2026"],
+            "Produto": ["Camiseta ", "camiseta", "Camiseta ", "Boné", "Boné"],
+            "Categoria": ["Roupas", "Roupas", "Roupas", "Acessórios", "Acessórios"],
+            "Vendedor": ["ana", " ANA", "ana", "Bruno", "Bruno"],
+            "Região": ["Sul", "Sul", "Sul", "Sudeste", "Sudeste"],
+            "Quantidade": [2, 1, 2, 3, None],
+            "Preço Unitário": ["R$ 50,00", 50, "R$ 50,00", "10,00", 10],
+        }
+    )
+
+
+def test_limpar_padroniza_remove_duplicadas_e_incompletas():
+    limpo, qualidade = limpar(_planilha_bagunçada())
+
+    assert qualidade["linhas_lidas"] == 5
+    assert qualidade["duplicadas_removidas"] == 1  # linha 3 repete a linha 1
+    assert qualidade["incompletas_removidas"] == 1  # última linha sem quantidade
+    assert qualidade["linhas_finais"] == 3
+    assert set(limpo["produto"]) == {"Camiseta", "Boné"}
+    assert set(limpo["vendedor"]) == {"Ana", "Bruno"}
+    assert limpo["total"].sum() == pytest.approx(2 * 50 + 1 * 50 + 3 * 10)
+
+
+def test_limpar_recusa_planilha_sem_colunas_obrigatorias():
+    with pytest.raises(ValueError, match="Colunas ausentes"):
+        limpar(pd.DataFrame({"Pedido": [1], "Data": ["01/06/2026"], "Produto": ["x"]}))
+
+
+def test_vendas_identicas_com_pedidos_diferentes_nao_sao_duplicadas():
+    base = _planilha_bagunçada().iloc[[0]]
+    duas_vendas_iguais = pd.concat([base, base.assign(Pedido=99)], ignore_index=True)
+    limpo, qualidade = limpar(duas_vendas_iguais)
+
+    assert qualidade["duplicadas_removidas"] == 0
+    assert len(limpo) == 2
+
+
+def test_ler_planilha_aceita_csv_com_ponto_e_virgula(tmp_path):
+    arquivo = tmp_path / "vendas.csv"
+    _planilha_bagunçada().to_csv(arquivo, sep=";", index=False)
+
+    lida = ler_planilha(arquivo)
+
+    assert len(lida) == 5
+    assert "Preço Unitário" in lida.columns
+
+
+def test_ler_planilha_recusa_formato_desconhecido(tmp_path):
+    arquivo = tmp_path / "vendas.txt"
+    arquivo.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError, match="Formato não suportado"):
+        ler_planilha(arquivo)
