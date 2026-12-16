@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from gerar_dados_exemplo import gerar
-from gerar_relatorio import ler_planilha, limpar, para_numero
+from gerar_relatorio import calcular, ler_planilha, limpar, para_numero
 
 
 @pytest.mark.parametrize(
@@ -51,6 +51,18 @@ def test_limpar_padroniza_remove_duplicadas_e_incompletas():
     assert set(limpo["produto"]) == {"Camiseta", "Boné"}
     assert set(limpo["vendedor"]) == {"Ana", "Bruno"}
     assert limpo["total"].sum() == pytest.approx(2 * 50 + 1 * 50 + 3 * 10)
+
+
+def test_calcular_indicadores():
+    limpo, _ = limpar(_planilha_bagunçada())
+    indicadores = calcular(limpo)
+
+    assert indicadores["faturamento"] == pytest.approx(180.0)
+    assert indicadores["pedidos"] == 3
+    assert indicadores["unidades"] == 6
+    assert indicadores["ticket_medio"] == pytest.approx(60.0)
+    assert indicadores["melhor_produto"] == "Camiseta"
+    assert indicadores["melhor_vendedor"] == "Ana"
 
 
 def test_limpar_recusa_planilha_sem_colunas_obrigatorias():

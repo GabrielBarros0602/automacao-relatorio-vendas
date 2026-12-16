@@ -93,3 +93,42 @@ def limpar(bruto: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     df["mes"] = df["data"].dt.strftime("%Y-%m")
     qualidade["linhas_finais"] = len(df)
     return df, qualidade
+
+
+# --------------------------------------------------------------------------
+# Indicadores
+# --------------------------------------------------------------------------
+def _agrupar(df: pd.DataFrame, chave: str, ordenar_por_total: bool = True) -> pd.DataFrame:
+    tabela = (
+        df.groupby(chave)
+        .agg(faturamento=("total", "sum"), unidades=("quantidade", "sum"), pedidos=("pedido", "nunique"))
+        .reset_index()
+    )
+    tabela["participacao"] = tabela["faturamento"] / tabela["faturamento"].sum()
+    if ordenar_por_total:
+        tabela = tabela.sort_values("faturamento", ascending=False)
+    return tabela.reset_index(drop=True)
+
+
+def calcular(df: pd.DataFrame) -> dict:
+    """Calcula os indicadores e as tabelas agrupadas usadas no relatório."""
+    por_produto = _agrupar(df, "produto")
+    por_vendedor = _agrupar(df, "vendedor")
+    por_mes = _agrupar(df, "mes", ordenar_por_total=False).sort_values("mes").reset_index(drop=True)
+
+    faturamento = float(df["total"].sum())
+    pedidos = int(df["pedido"].nunique())
+    return {
+        "faturamento": faturamento,
+        "pedidos": pedidos,
+        "unidades": int(df["quantidade"].sum()),
+        "ticket_medio": faturamento / pedidos if pedidos else 0.0,
+        "inicio": df["data"].min(),
+        "fim": df["data"].max(),
+        "melhor_produto": por_produto.iloc[0]["produto"],
+        "melhor_vendedor": por_vendedor.iloc[0]["vendedor"],
+        "melhor_mes": por_mes.sort_values("faturamento", ascending=False).iloc[0]["mes"],
+        "por_produto": por_produto,
+        "por_vendedor": por_vendedor,
+        "por_mes": por_mes,
+    }
