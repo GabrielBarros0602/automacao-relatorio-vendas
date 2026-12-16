@@ -2,9 +2,10 @@ import math
 
 import pandas as pd
 import pytest
+from openpyxl import load_workbook
 
 from gerar_dados_exemplo import gerar
-from gerar_relatorio import calcular, ler_planilha, limpar, para_numero
+from gerar_relatorio import calcular, exportar, ler_planilha, limpar, para_numero
 
 
 @pytest.mark.parametrize(
@@ -94,6 +95,20 @@ def test_ler_planilha_recusa_formato_desconhecido(tmp_path):
     arquivo.write_text("x", encoding="utf-8")
     with pytest.raises(ValueError, match="Formato não suportado"):
         ler_planilha(arquivo)
+
+
+def test_exportar_gera_as_abas_e_os_numeros_do_resumo(tmp_path):
+    limpo, qualidade = limpar(_planilha_bagunçada())
+    destino = tmp_path / "relatorio.xlsx"
+
+    exportar(limpo, calcular(limpo), qualidade, destino)
+
+    wb = load_workbook(destino)
+    assert wb.sheetnames == ["Resumo", "Por produto", "Por vendedor", "Por mês", "Dados limpos"]
+    resumo = wb["Resumo"]
+    assert resumo["A2"].value == "Período: 01/06/2026 a 03/06/2026"
+    assert [resumo.cell(row=5, column=c).value for c in (1, 2, 3, 4)] == [180.0, 3, 6, 60.0]
+    assert wb["Dados limpos"].max_row == 4  # cabeçalho + 3 vendas válidas
 
 
 def test_dados_de_exemplo_sao_reproduziveis_e_realmente_bagunçados():

@@ -5,8 +5,16 @@ from __future__ import annotations
 import re
 import unicodedata
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
+from openpyxl import Workbook
+from openpyxl.chart import BarChart, LineChart, Reference
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl.utils.dataframe import dataframe_to_rows
+from openpyxl.worksheet.properties import PageSetupProperties
+from openpyxl.worksheet.worksheet import Worksheet
 
 COLUNAS_OBRIGATORIAS = [
     "pedido",
@@ -132,3 +140,136 @@ def calcular(df: pd.DataFrame) -> dict:
         "por_vendedor": por_vendedor,
         "por_mes": por_mes,
     }
+
+
+# --------------------------------------------------------------------------
+# Exportação para Excel
+# --------------------------------------------------------------------------
+def _estilizar_cabecalho(aba, linha: int, n_colunas: int) -> None:
+    for col in range(1, n_colunas + 1):
+        celula = aba.cell(row=linha, column=col)
+        celula.font = Font(bold=True, color="FFFFFF")
+        celula.fill = PatternFill("solid", fgColor=COR_CABECALHO)
+        celula.alignment = Alignment(horizontal="center", vertical="center")
+
+
+def _escrever_tabela(wb: Workbook, nome: str, tabela: pd.DataFrame, formatos: dict) -> None:
+    aba = wb.create_sheet(nome)
+    for linha in dataframe_to_rows(tabela, index=False, header=True):
+        aba.append(linha)
+    _estilizar_cabecalho(aba, 1, tabela.shape[1])
+    for indice, coluna in enumerate(tabela.columns, start=1):
+        letra = get_column_letter(indice)
+        largura = max(len(str(coluna)), *(len(str(v)) for v in tabela[coluna].head(200))) + 4
+        aba.column_dimensions[letra].width = min(max(largura, 12), 28)
+        if coluna in formatos:
+            for celula in aba[letra][1:]:
+                celula.number_format = formatos[coluna]
+    aba.freeze_panes = "A2"
+
+
+def exportar(df: pd.DataFrame, indicadores: dict, qualidade: dict, destino: Path) -> None:
+    wb = Workbook()
+    resumo = cast(Worksheet, wb.active)
+    resumo.title = "Resumo"
+
+    moeda = {"faturamento": FORMATO_MOEDA, "participacao": "0.0%"}
+    _escrever_tabela(wb, "Por produto", indicadores["por_produto"], moeda)
+    _escrever_tabela(wb, "Por vendedor", indicadores["por_vendedor"], moeda)
+    _escrever_tabela(wb, "Por mês", indicadores["por_mes"], moeda)
+    dados = df.drop(columns=["mes"]).copy()
+    dados["data"] = dados["data"].dt.date
+    _escrever_tabela(
+        wb, "Dados limpos", dados, {"preco_unitario": FORMATO_MOEDA, "total": FORMATO_MOEDA, "data": "dd/mm/yyyy"}
+    )
+
+    # ---- aba Resumo ------------------------------------------------------
+    resumo["A1"] = "Relatório de vendas"
+    resumo["A1"].font = Font(size=18, bold=True, color=COR_CABECALHO)
+    inicio, fim = indicadores["inicio"], indicadores["fim"]
+    resumo["A2"] = f"Período: {inicio:%d/%m/%Y} a {fim:%d/%m/%Y}"
+    resumo["A2"].font = Font(italic=True, color="595959")
+
+    cartoes = [
+        ("Faturamento", indicadores["faturamento"], FORMATO_MOEDA),
+        ("Pedidos", indicadores["pedidos"], "#,##0"),
+        ("Unidades vendidas", indicadores["unidades"], "#,##0"),
+        ("Ticket médio", indicadores["ticket_medio"], FORMATO_MOEDA),
+    ]
+    for i, (rotulo, valor, formato) in enumerate(cartoes, start=1):
+        rotulo_cel = resumo.cell(row=4, column=i, value=rotulo)
+        valor_cel = resumo.cell(row=5, column=i, value=valor)
+        rotulo_cel.font = Font(bold=True, color="595959")
+        rotulo_cel.fill = PatternFill("solid", fgColor=COR_DESTAQUE)
+        valor_cel.font = Font(size=16, bold=True, color=COR_CABECALHO)
+        valor_cel.fill = PatternFill("solid", fgColor=COR_DESTAQUE)
+        valor_cel.number_format = formato
+        for celula in (rotulo_cel, valor_cel):
+            celula.alignment = Alignment(horizontal="center")
+
+    resumo["A7"] = "Destaques"
+    resumo["A7"].font = Font(bold=True, size=12)
+    destaques = [
+        ("Produto com maior faturamento", indicadores["melhor_produto"]),
+        ("Vendedor com maior faturamento", indicadores["melhor_vendedor"]),
+        ("Mês com maior faturamento", indicadores["melhor_mes"]),
+    ]
+    for linha, (rotulo, valor) in enumerate(destaques, start=8):
+        resumo.cell(row=linha, column=1, value=rotulo)
+        resumo.cell(row=linha, column=3, value=valor).font = Font(bold=True)
+
+    resumo["A12"] = "Qualidade dos dados"
+    resumo["A12"].font = Font(bold=True, size=12)
+    controle = [
+        ("Linhas lidas na planilha", qualidade["linhas_lidas"]),
+        ("Duplicadas removidas", qualidade["duplicadas_removidas"]),
+        ("Incompletas removidas", qualidade["incompletas_removidas"]),
+        ("Linhas usadas no relatório", qualidade["linhas_finais"]),
+    ]
+    for linha, (rotulo, valor) in enumerate(controle, start=13):
+        resumo.cell(row=linha, column=1, value=rotulo)
+        resumo.cell(row=linha, column=3, value=valor).font = Font(bold=True)
+
+    for letra in "ABCD":
+        resumo.column_dimensions[letra].width = 26
+
+    # ---- gráficos --------------------------------------------------------
+    aba_produto, aba_mes = wb["Por produto"], wb["Por mês"]
+
+    barras = BarChart()
+    barras.type = "bar"
+    barras.title = "Faturamento por produto"
+    barras.style = 10
+    barras.legend = None
+    n = len(indicadores["por_produto"]) + 1
+    barras.add_data(Reference(aba_produto, min_col=2, min_row=1, max_row=n), titles_from_data=True)
+    barras.set_categories(Reference(aba_produto, min_col=1, min_row=2, max_row=n))
+    barras.y_axis.numFmt = "R$ #,##0"
+    barras.y_axis.delete = False
+    barras.x_axis.delete = False
+    barras.x_axis.scaling.orientation = "maxMin"
+    barras.height, barras.width = 8, 10
+    resumo.add_chart(barras, "A19")
+
+    linhas = LineChart()
+    linhas.title = "Faturamento por mês"
+    linhas.style = 12
+    linhas.legend = None
+    m = len(indicadores["por_mes"]) + 1
+    linhas.add_data(Reference(aba_mes, min_col=2, min_row=1, max_row=m), titles_from_data=True)
+    linhas.set_categories(Reference(aba_mes, min_col=1, min_row=2, max_row=m))
+    linhas.y_axis.numFmt = "R$ #,##0"
+    linhas.y_axis.delete = False
+    linhas.x_axis.delete = False
+    for serie in linhas.series:
+        serie.smooth = False
+    linhas.height, linhas.width = 8, 10
+    resumo.add_chart(linhas, "C19")
+
+    # imprime a aba Resumo em uma única página
+    resumo.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    resumo.page_setup.fitToWidth = 1
+    resumo.page_setup.fitToHeight = 1
+
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(destino)
